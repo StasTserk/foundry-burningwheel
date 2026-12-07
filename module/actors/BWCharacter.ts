@@ -22,6 +22,19 @@ export class BWCharacter extends BWActor<BWCharacterData> {
     prepareData(): void {
         super.prepareData();
 
+        const unRoundedMortalWound =
+            (this.system.power.exp + this.system.forte.exp) / 2 + 6;
+        this.system.mortalWound = this.system.settings.roundUpMortalWound
+            ? Math.ceil(unRoundedMortalWound)
+            : Math.floor(unRoundedMortalWound);
+        if (this.system.power.shade !== this.system.forte.shade) {
+            this.system.mortalWound += 1;
+        }
+        this.system.mortalWoundShade = getWorstShadeString(
+            this.system.power.shade,
+            this.system.forte.shade
+        );
+
         this._calculatePtgs();
 
         const woundDice = this.system.ptgs.woundDice || 0;
@@ -81,19 +94,6 @@ export class BWCharacter extends BWActor<BWCharacterData> {
             this.system.reflexesExp += shades.filter((s) => s === 'W').length;
         }
 
-        const unRoundedMortalWound =
-            (this.system.power.exp + this.system.forte.exp) / 2 + 6;
-        this.system.mortalWound = this.system.settings.roundUpMortalWound
-            ? Math.ceil(unRoundedMortalWound)
-            : Math.floor(unRoundedMortalWound);
-        if (this.system.power.shade !== this.system.forte.shade) {
-            this.system.mortalWound += 1;
-        }
-        this.system.mortalWoundShade = getWorstShadeString(
-            this.system.power.shade,
-            this.system.forte.shade
-        );
-
         this.system.hesitation = 10 - this.system.will.exp;
         if (this.system.will.shade === 'G') {
             this.system.hesitation -= 2;
@@ -107,16 +107,28 @@ export class BWCharacter extends BWActor<BWCharacterData> {
             .map((s) => s.trim().toLowerCase());
     }
 
+    static getPtgsRange(shade: ShadeString): { start: number; end: number } {
+        switch (shade) {
+            case 'G':
+                return { start: 1, end: 32 };
+            case 'W':
+                return { start: 17, end: 48 };
+            default:
+                return { start: 1, end: 16 };
+        }
+    }
+
     async updatePtgs(): Promise<this> {
         const accessorBase = 'system.ptgs.wound';
         const forte = this.system.forte.exp || 1;
         const mw = this.system.mortalWound || 15;
-        const su = Math.floor(forte / 2) + 1;
+        const shade = this.system.mortalWoundShade || 'B';
 
-        const wounds = BWCharacter._calculateThresholds(mw, su, forte);
+        const wounds = BWCharacter._calculateThresholds(mw, forte, shade);
+        const { start, end } = BWCharacter.getPtgsRange(shade);
         const updateData = {};
         let woundType = 'bruise';
-        for (let i = 1; i <= 16; i++) {
+        for (let i = start; i <= end; i++) {
             if (i < wounds.su) {
                 woundType = 'bruise';
             } else if (i < wounds.li) {
@@ -141,8 +153,12 @@ export class BWCharacter extends BWActor<BWCharacterData> {
         let suCount = 0;
         let woundDice = 0;
         this.system.ptgs.obPenalty = 0;
-        Object.entries(this.system.ptgs).forEach(([_key, value]) => {
-            const w = value as Wound;
+        const { start, end } = BWCharacter.getPtgsRange(
+            this.system.mortalWoundShade || 'B'
+        );
+        const ptgsRecord = this.system.ptgs as Record<string, unknown>;
+        for (let i = start; i <= end; i++) {
+            const w = ptgsRecord[`wound${i}`] as Wound | undefined;
             const a = w && w.amount && parseInt(w.amount[0], 10);
             if (w && a) {
                 switch (w.threshold) {
@@ -163,7 +179,7 @@ export class BWCharacter extends BWActor<BWCharacterData> {
                         break;
                 }
             }
-        });
+        }
 
         if (suCount >= 3) {
             woundDice++;
@@ -191,8 +207,8 @@ export class BWCharacter extends BWActor<BWCharacterData> {
 
     private static _calculateThresholds(
         mo: number,
-        su: number,
-        forte: number
+        forte: number,
+        shade: ShadeString
     ): {
         su: number;
         li: number;
@@ -201,13 +217,30 @@ export class BWCharacter extends BWActor<BWCharacterData> {
         tr: number;
         mo: number;
     } {
-        const maxGap = Math.ceil(forte / 2.0);
-        const tr = Math.min(mo - 1, su + maxGap * 4);
-        const se = Math.min(tr - 1, su + maxGap * 3);
-        const mi = Math.min(se - 1, su + maxGap * 2);
-        const li = Math.min(mi - 1, su + maxGap);
+        if (shade === 'B') {
+            const su = Math.floor(forte / 2) + 1;
+            const maxGap = Math.ceil(forte / 2.0);
+            const tr = Math.min(mo - 1, su + maxGap * 4);
+            const se = Math.min(tr - 1, su + maxGap * 3);
+            const mi = Math.min(se - 1, su + maxGap * 2);
+            const li = Math.min(mi - 1, su + maxGap);
 
-        return { su, li, mi, se, tr, mo };
+            return { su, li, mi, se, tr, mo };
+        }
+
+        // Heroic Mortal Wound (Gray or White):
+        // Superficial is placed in the previous shade at full Forte exponent,
+        // Light is Forte pips after Superficial, Traumatic is 1 pip left of Mortal,
+        // Severe is 1 pip left of Traumatic, and Midi skips 1 pip left of Severe.
+        const offset = shade === 'W' ? 16 : 0;
+        const absMo = offset + 16 + mo;
+        const tr = absMo - 1;
+        const se = tr - 1;
+        const mi = se - 2;
+        const su = Math.min(offset + forte, mi - 2);
+        const li = Math.min(su + forte, mi - 1);
+
+        return { su, li, mi, se, tr, mo: absMo };
     }
 
     async addStatTest(
@@ -543,6 +576,38 @@ export interface Ptgs {
         wound14: Wound;
         wound15: Wound;
         wound16: Wound;
+        wound17: Wound;
+        wound18: Wound;
+        wound19: Wound;
+        wound20: Wound;
+        wound21: Wound;
+        wound22: Wound;
+        wound23: Wound;
+        wound24: Wound;
+        wound25: Wound;
+        wound26: Wound;
+        wound27: Wound;
+        wound28: Wound;
+        wound29: Wound;
+        wound30: Wound;
+        wound31: Wound;
+        wound32: Wound;
+        wound33: Wound;
+        wound34: Wound;
+        wound35: Wound;
+        wound36: Wound;
+        wound37: Wound;
+        wound38: Wound;
+        wound39: Wound;
+        wound40: Wound;
+        wound41: Wound;
+        wound42: Wound;
+        wound43: Wound;
+        wound44: Wound;
+        wound45: Wound;
+        wound46: Wound;
+        wound47: Wound;
+        wound48: Wound;
         woundNotes1: string;
         woundNotes2: string;
         woundNotes3: string;
@@ -558,7 +623,7 @@ export interface Ptgs {
     };
 }
 
-interface Wound {
+export interface Wound {
     amount: string[]; // quirk relating to how radio button data is stored
     threshold: string;
 }

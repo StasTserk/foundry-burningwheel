@@ -11,6 +11,10 @@
         @include select-no-arrow;
     }
 
+    .ptgs-row-header {
+        grid-column: 1;
+    }
+
     .ptgs-top {
         height: 2em;
         text-align: center;
@@ -136,7 +140,7 @@
         grid-column: 10 / 14;
     }
     .ptgs-woundnotes3 {
-        grid-column: 14 / 19;
+        grid-column: 14 / 18;
     }
 
     h3 {

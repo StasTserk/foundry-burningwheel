@@ -8,8 +8,8 @@ import * as constants from '../../constants';
 import { handleRollable } from '../../rolls/rolls';
 import { CharacterBurnerDialog } from '../../dialogs/CharacterBurnerDialog';
 import { addNewItem } from '../../dialogs/ImportItemDialog';
-import { BWCharacter, BWCharacterData } from '../BWCharacter';
-import { byName } from '../../helpers';
+import { BWCharacter, BWCharacterData, Wound } from '../BWCharacter';
+import { byName, translateWoundValue } from '../../helpers';
 import { Armor } from '../../items/armor';
 import { MeleeWeapon } from '../../items/meleeWeapon';
 import { RangedWeapon } from '../../items/rangedWeapon';
@@ -177,8 +177,33 @@ export class BWCharacterSheet extends BWActorSheet<
             traitLists.die.sort(byName);
         }
         data.traits = traitLists;
+        data.ptgsRows = this._getPtgsRows();
         data.systemVersion = (game.system as TypeMissing).version;
         return data;
+    }
+
+    private _getPtgsRows(): PtgsRow[] {
+        const shade = this.actor.system.mortalWoundShade || 'B';
+        const { start, end } = BWCharacter.getPtgsRange(shade);
+        const ptgsRecord = this.actor.system.ptgs as Record<string, unknown>;
+        const rows: PtgsRow[] = [];
+        for (let rowStart = start; rowStart <= end; rowStart += 16) {
+            const wounds: PtgsWoundEntry[] = [];
+            for (let i = rowStart; i < rowStart + 16; i++) {
+                const key = `wound${i}`;
+                const wound = (ptgsRecord[key] as Wound | undefined) ?? {
+                    amount: ['0'],
+                    threshold: 'bruise',
+                };
+                wounds.push({
+                    key,
+                    coordinate: translateWoundValue('B', i),
+                    wound,
+                });
+            }
+            rows.push({ wounds });
+        }
+        return rows;
     }
 
     activateListeners(html: JQuery): void {
@@ -478,7 +503,18 @@ interface CharacterSheetData extends BaseActorSheetData<BWCharacterData> {
     spells: Spell[];
     training: Skill[];
     traits: CharacterSheetTraits;
+    ptgsRows: PtgsRow[];
     systemVersion: string;
+}
+
+interface PtgsWoundEntry {
+    key: string;
+    coordinate: string;
+    wound: Wound;
+}
+
+interface PtgsRow {
+    wounds: PtgsWoundEntry[];
 }
 
 interface CharacterSheetTraits {
